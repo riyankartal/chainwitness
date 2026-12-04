@@ -7,9 +7,12 @@ import './routes/dashboard'
 import './routes/investigations'
 import './routes/evidence'
 
+const port = Number(process.env.PORT) || env.port || 3001
+const hostname = process.env.HOST || '0.0.0.0'
+
 const server = Bun.serve({
-  port: env.port,
-  hostname: env.host,
+  port,
+  hostname,
   idleTimeout: 120,
   async fetch(req, srv) {
     const fwd = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
@@ -18,7 +21,7 @@ const server = Bun.serve({
   },
 })
 
-console.log(`[chainwitness] API listening on http://${env.host}:${server.port}`)
+console.log(`[chainwitness] API listening on http://${hostname}:${server.port}`)
 
 void pruneCache()
 setInterval(() => void pruneCache(), 3_600_000).unref()
