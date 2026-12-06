@@ -1,0 +1,294 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../server/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum InvestigationStatus {
+  OPEN
+  COMPLETED
+  ARCHIVED
+}
+
+enum SubjectRole {
+  PRIMARY
+  RELATED
+}
+
+enum TransferKind {
+  NATIVE
+  ERC20
+  ERC721
+  ERC1155
+  INTERNAL
+}
+
+enum FindingPriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum EvidenceVerification {
+  VERIFIED_VIA_RPC
+  UNVERIFIED
+  MISMATCH
+}
+
+enum NotarizationStatus {
+  PENDING
+  CONFIRMED
+  FAILED
+}
+
+model User {
+  id            String          @id @default(uuid())
+  email         String          @unique
+  name          String
+  passwordHash  String
+  createdAt     DateTime        @default(now())
+  sessions      Session[]
+  investigations Investigation[]
+  notes         InvestigatorNote[]
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Investigation {
+  id             String              @id @default(uuid())
+  ownerId        String
+  title          String
+  description    String              @default("")
+  network        String
+  status         InvestigationStatus @default(OPEN)
+  seedTxHash     String?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  lastAnalyzedAt DateTime?
+  owner          User                @relation(fields: [ownerId], references: [id])
+  subjects       InvestigationSubject[]
+  transactions   Transaction[]
+  counterparties Counterparty[]
+  runs           AnalysisRun[]
+  evidence       EvidenceRecord[]
+  notes          InvestigatorNote[]
+  manifests      EvidenceManifest[]
+  reports        ReportVersion[]
+
+  @@index([ownerId, updatedAt])
+}
+
+model InvestigationSubject {
+  id              String        @id @default(uuid())
+  investigationId String
+  address         String
+  label           String?
+  role            SubjectRole   @default(PRIMARY)
+  addedAt         DateTime      @default(now())
+  investigation   Investigation @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+
+  @@unique([investigationId, address])
+}
+
+// One normalized transfer (native tx, or one token transfer log). Insert-only.
+model Transaction {
+  id              String        @id @default(uuid())
+  investigationId String
+  key             String
+  hash            String
+  kind            TransferKind
+  logIndex        Int
+  network         String
+  blockNumber     BigInt
+  timestamp       DateTime
+  from            String
+  to              String?
+  value           String
+  tokenAddress    String?
+  tokenSymbol     String?
+  tokenName       String?
+  tokenDecimals   Int?
+  tokenId         String?
+  success         Boolean
+  feeWei          String?
+  method          String?
+  sourceProvider  String
+  collectedAt     DateTime      @default(now())
+  collectedFor    String
+  raw             Json
+  investigation   Investigation @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+
+  @@unique([investigationId, key])
+  @@index([investigationId, timestamp])
+  @@index([investigationId, hash])
+}
+
+model Counterparty {
+  id              String        @id @default(uuid())
+  investigationId String
+  address         String
+  label           String?
+  firstSeenAt     DateTime
+  lastSeenAt      DateTime
+  txCount         Int
+  sentCount       Int
+  receivedCount   Int
+  nativeInWei     String
+  nativeOutWei    String
+  investigation   Investigation @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+
+  @@unique([investigationId, address])
+}
+
+model AnalysisRun {
+  id              String        @id @default(uuid())
+  investigationId String
+  version         Int
+  ruleSetVersion  String
+  providerId      String
+  startedAt       DateTime      @default(now())
+  txCount         Int
+  newTxCount      Int
+  truncated       Boolean
+  overviews       Json
+  diff            Json
+  collection      Json          @default("{}")
+  investigation   Investigation @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+  findings        Finding[]
+
+  @@unique([investigationId, version])
+}
+
+model Finding {
+  id            String          @id @default(uuid())
+  runId         String
+  ruleId        String
+  ruleVersion   String
+  title         String
+  description   String
+  priority      FindingPriority
+  subject       String
+  txKeys        String[]
+  txHashes      String[]
+  trigger       Json
+  fingerprint   String
+  createdAt     DateTime        @default(now())
+  run           AnalysisRun     @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId])
+}
+
+// Raw blockchain evidence. Insert-only; never updated.
+model EvidenceRecord {
+  id              String               @id @default(uuid())
+  investigationId String
+  seq             Int
+  evidenceId      String
+  network         String
+  txHash          String
+  blockNumber     BigInt
+  blockHash       String
+  blockTimestamp  DateTime
+  sourceProvider  String
+  rawReference    String
+  rawPayload      String
+  sha256          String
+  verification    EvidenceVerification
+  integrityChecks Json
+  collectedAt     DateTime             @default(now())
+  collectedById   String
+  supersedesId    String?
+  investigation   Investigation        @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+
+  @@unique([investigationId, seq])
+  @@index([investigationId, txHash])
+}
+
+// Human investigator notes (separate from raw evidence and findings).
+model InvestigatorNote {
+  id              String        @id @default(uuid())
+  investigationId String
+  authorId        String
+  body            String
+  txHash          String?
+  createdAt       DateTime      @default(now())
+  investigation   Investigation @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+  author          User          @relation(fields: [authorId], references: [id])
+
+  @@index([investigationId, createdAt])
+}
+
+model EvidenceManifest {
+  id               String        @id @default(uuid())
+  investigationId  String
+  version          Int
+  canonicalJson    String
+  sha256           String
+  evidenceCount    Int
+  findingCount     Int
+  noteCount        Int
+  previousId       String?
+  changeSummary    Json
+  createdAt        DateTime      @default(now())
+  createdById      String
+  investigation    Investigation @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+  reports          ReportVersion[]
+  notarizations    NotarizationRecord[]
+
+  @@unique([investigationId, version])
+  @@unique([investigationId, sha256])
+}
+
+model ReportVersion {
+  id              String           @id @default(uuid())
+  investigationId String
+  manifestId      String
+  version         Int
+  contentJson     String
+  sha256          String
+  createdAt       DateTime         @default(now())
+  createdById     String
+  investigation   Investigation    @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+  manifest        EvidenceManifest @relation(fields: [manifestId], references: [id])
+
+  @@unique([investigationId, version])
+}
+
+model NotarizationRecord {
+  id              String             @id @default(uuid())
+  manifestId      String
+  manifestSha256  String
+  network         String
+  contractAddress String?
+  txHash          String?
+  blockNumber     BigInt?
+  status          NotarizationStatus
+  submittedAt     DateTime           @default(now())
+  verifiedAt      DateTime?
+  details         Json
+  manifest        EvidenceManifest   @relation(fields: [manifestId], references: [id])
+
+  @@index([manifestId])
+}
+
+// Cached provider page responses (decorative metadata stripped). Used only for address history, never for evidence.
+model ProviderCache {
+  key       String   @id
+  body      Json
+  fetchedAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
